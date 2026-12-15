@@ -242,6 +242,28 @@ def format_jellyfin_item(
                 people_list.append(person)
         item["People"] = people_list
 
+    # SPIKE (infuse-cast-links): expose studio and tags as extra Cast & Crew
+    # entries so Infuse renders them as tappable tiles. A tap sends
+    # /Items?personIds=<Id>, which endpoints/items.py resolves by prefix.
+    extra_people = []
+    if studio_obj.get("name") and studio_obj.get("id"):
+        sid = f"studio-{studio_obj['id']}"
+        extra_people.append({
+            "Name": studio_obj["name"], "Type": "Actor", "Role": "Studio", "Id": sid,
+            "PrimaryImageTag": sid, "ImageTags": {"Primary": sid},
+            "ImageBlurHashes": {"Primary": {sid: "000000"}},
+        })
+    for t in (tags or [])[:25]:
+        if t.get("name") and t.get("id"):
+            tid = f"tagitem-{t['id']}"
+            extra_people.append({
+                "Name": t["name"], "Type": "Actor", "Role": "Tag", "Id": tid,
+                "PrimaryImageTag": tid, "ImageTags": {"Primary": tid},
+                "ImageBlurHashes": {"Primary": {tid: "000000"}},
+            })
+    if extra_people:
+        item["People"] = item.get("People", []) + extra_people
+
     if path:
         item["Path"] = path
         item["LocationType"] = "FileSystem"

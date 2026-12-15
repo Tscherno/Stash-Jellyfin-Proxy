@@ -765,7 +765,16 @@ async def endpoint_items(request):
         # Infuse uses PersonIds parameter to filter by person/performer
         # Extract the numeric ID from person-123 or just 123 format
         person_id = person_ids.split(',')[0]  # Take first if multiple
-        if person_id.startswith("person-"):
+        # SPIKE (infuse-cast-links): studio-/tagitem- ids come from the extra
+        # Cast & Crew entries in mapping/scene.py.
+        person_filter_key = "performers"
+        if person_id.startswith("studio-"):
+            person_filter_key = "studios"
+            performer_id = person_id.replace("studio-", "")
+        elif person_id.startswith("tagitem-"):
+            person_filter_key = "tags"
+            performer_id = person_id.replace("tagitem-", "")
+        elif person_id.startswith("person-"):
             performer_id = person_id.replace("person-", "")
         elif person_id.startswith("performer-"):
             performer_id = person_id.replace("performer-", "")
@@ -806,8 +815,8 @@ async def endpoint_items(request):
             logger.debug(f"PersonIds filter: fetching scenes for performer {performer_id}")
 
             count_q = """query CountScenes($pid: [ID!]) {
-                findScenes(scene_filter: {performers: {value: $pid, modifier: INCLUDES}}) { count }
-            }"""
+                findScenes(scene_filter: {%s: {value: $pid, modifier: INCLUDES}}) { count }
+            }""" % person_filter_key
             count_res = await stash_query(count_q, {"pid": [performer_id]})
             total_count = count_res.get("data", {}).get("findScenes", {}).get("count", 0)
 
@@ -815,7 +824,7 @@ async def endpoint_items(request):
 
             q = f"""query FindScenes($pid: [ID!], $page: Int!, $per_page: Int!, $sort: String!, $direction: SortDirectionEnum!) {{
                 findScenes(
-                    scene_filter: {{performers: {{value: $pid, modifier: INCLUDES}}}},
+                    scene_filter: {{{person_filter_key}: {{value: $pid, modifier: INCLUDES}}}},
                     filter: {{page: $page, per_page: $per_page, sort: $sort, direction: $direction}}
                 ) {{
                     scenes {{ {scene_fields} }}
@@ -841,7 +850,7 @@ async def endpoint_items(request):
                     continue
                 if wants_movie_only and is_ep:
                     continue
-                items.append(format_jellyfin_item(s, parent_id=f"person-{performer_id}"))
+                items.append(format_jellyfin_item(s, parent_id=(person_id if person_filter_key != "performers" else f"person-{performer_id}")))
             if (wants_episode_only or wants_movie_only) and len(items) < len(scenes):
                 # See note on the parallel ParentId=performer- branch above:
                 # only override total_count when this page's filter actually

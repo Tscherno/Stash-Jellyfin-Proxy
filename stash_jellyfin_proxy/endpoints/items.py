@@ -22,6 +22,7 @@ from starlette.responses import JSONResponse
 
 from stash_jellyfin_proxy import runtime
 from stash_jellyfin_proxy.mapping.scene import format_jellyfin_item, is_group_favorite
+from stash_jellyfin_proxy.stash.series_studios import effective_series_studios, sort_studios
 from stash_jellyfin_proxy.endpoints.favorite_rails import (
     favorite_rail, favorite_rail_kind, series_studio_exclusion,
 )
@@ -1214,50 +1215,35 @@ async def endpoint_items(request):
                 logger.warning(f"Saved filter not found: {filter_id}")
 
     elif parent_id == "root-series":
-        # Series library root → list of SERIES-tagged studios, typed as Series.
-        series_tag_id = await get_or_create_tag(runtime.SERIES_TAG) if runtime.SERIES_TAG else None
-        if not series_tag_id:
-            logger.debug("root-series requested but SERIES_TAG not resolvable; returning empty")
-            total_count = 0
-        else:
-            count_q = """query CountSeries($tid: [ID!]) {
-                findStudios(studio_filter: {tags: {value: $tid, modifier: INCLUDES}}) { count }
-            }"""
-            count_res = await stash_query(count_q, {"tid": [series_tag_id]})
-            total_count = count_res.get("data", {}).get("findStudios", {}).get("count", 0)
-
-            page = (start_index // limit) + 1
-            q = """query FindSeriesStudios($tid: [ID!], $page: Int!, $per_page: Int!, $sort: String!, $direction: SortDirectionEnum!) {
-                findStudios(
-                    studio_filter: {tags: {value: $tid, modifier: INCLUDES}},
-                    filter: {page: $page, per_page: $per_page, sort: $sort, direction: $direction}
-                ) {
-                    studios { id name image_path scene_count favorite }
-                }
-            }"""
-            folder_sort, folder_dir = get_stash_sort_params(request, context="folders")
-            res = await stash_query(q, {"tid": [series_tag_id], "page": page, "per_page": limit, "sort": folder_sort, "direction": folder_dir})
-            studios = res.get("data", {}).get("findStudios", {}).get("studios", [])
-            for s in studios:
-                items.append({
-                    "Name": s["name"],
-                    "Id": f"series-{s['id']}",
-                    "ServerId": runtime.SERVER_ID,
-                    "Type": "Series",
-                    "IsFolder": True,
-                    "ParentId": parent_id,
-                    "ChildCount": s.get("scene_count", 0),
-                    "RecursiveItemCount": s.get("scene_count", 0),
-                    "PrimaryImageAspectRatio": 0.6667,
-                    "ImageTags": {"Primary": "img"},
-                    "ImageBlurHashes": {"Primary": {"img": "000000"}, "Backdrop": {"img": "000000"}},
-                    "BackdropImageTags": ["img"],
-                    "UserData": {
-                        "PlaybackPositionTicks": 0, "PlayCount": 0,
-                        "IsFavorite": bool(s.get("favorite")), "Played": False,
-                        "Key": f"series-{s['id']}",
-                    },
-                })
+        # Series library root → every studio that acts as a Series
+        # (SERIES-tagged studios and their sub-studios, see
+        # stash.series_studios), typed as Series.
+        folder_sort, folder_dir = get_stash_sort_params(request, context="folders")
+        all_series = sort_studios(await effective_series_studios(), folder_sort, folder_dir)
+        total_count = len(all_series)
+        if not all_series:
+            logger.debug("root-series requested but no series studios resolvable; returning empty")
+        studios = all_series[start_index:start_index + limit]
+        for s in studios:
+            items.append({
+                "Name": s["name"],
+                "Id": f"series-{s['id']}",
+                "ServerId": runtime.SERVER_ID,
+                "Type": "Series",
+                "IsFolder": True,
+                "ParentId": parent_id,
+                "ChildCount": s.get("scene_count", 0),
+                "RecursiveItemCount": s.get("scene_count", 0),
+                "PrimaryImageAspectRatio": 0.6667,
+                "ImageTags": {"Primary": "img"},
+                "ImageBlurHashes": {"Primary": {"img": "000000"}, "Backdrop": {"img": "000000"}},
+                "BackdropImageTags": ["img"],
+                "UserData": {
+                    "PlaybackPositionTicks": 0, "PlayCount": 0,
+                    "IsFavorite": bool(s.get("favorite")), "Played": False,
+                    "Key": f"series-{s['id']}",
+                },
+            })
 
     elif parent_id and parent_id.startswith("series-"):
         # Series detail. If the caller asks specifically for Episode types
@@ -2729,7 +2715,8 @@ async def endpoint_item_details(request):
             return JSONResponse({"error": "Series not found"}, status_code=404)
         name = packet.pop("_name")
         scene_count = packet.pop("_scene_count")
-        is_favorite = packet.pop("_favorite")
+        is_favorite = packet.pop("_favorite") or any(
+            s["id"] == studio_id and s["favorite"] for s in await effective_series_studios())
         out = {
             "Name": name,
             "SortName": name,

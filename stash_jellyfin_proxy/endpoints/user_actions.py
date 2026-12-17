@@ -14,6 +14,7 @@ from starlette.responses import JSONResponse
 
 from stash_jellyfin_proxy import runtime
 from stash_jellyfin_proxy.mapping.scene import format_jellyfin_item
+from stash_jellyfin_proxy.stash import series_studios
 from stash_jellyfin_proxy.stash.client import stash_query
 from stash_jellyfin_proxy.stash.tags import get_or_create_tag
 
@@ -139,6 +140,7 @@ async def _toggle_studio_favorite(item_id: str, add: bool) -> bool:
         """mutation StudioUpdate($input: StudioUpdateInput!) { studioUpdate(input: $input) { id favorite } }""",
         {"input": {"id": sid, "favorite": add}},
     )
+    series_studios.invalidate()
     logger.info(f"{'★ Favorited' if add else '☆ Unfavorited'} studio: {item_id}")
     return True
 

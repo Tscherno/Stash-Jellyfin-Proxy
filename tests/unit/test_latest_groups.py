@@ -67,3 +67,42 @@ def test_tags_library_returns_newest_tags(stash, monkeypatch):
     assert [i["Id"] for i in items] == ["tagitem-7"]
     assert items[0]["IsFolder"] is True
     assert items[0]["UserData"]["IsFavorite"] is True
+
+
+def test_series_row_named_by_latest_groups(monkeypatch):
+    monkeypatch.setattr(runtime, "LATEST_GROUPS", ["Scenes", "Series"])
+    assert views.is_in_latest_groups("root-series") is True
+    monkeypatch.setattr(runtime, "LATEST_GROUPS", ["Scenes"])
+    assert views.is_in_latest_groups("root-series") is False
+
+
+def test_series_row_returns_newest_episodes(monkeypatch):
+    queries = []
+
+    async def fake_query(query, variables=None):
+        queries.append((query, variables))
+        if "SeriesStudioIds" in query:
+            return {"data": {"findStudios": {"studios": [{"id": "1826"}]}}}
+        return {"data": {"findScenes": {"scenes": [
+            {"id": "5", "title": "Show - S01:E02", "files": [],
+             "studio": {"id": "1151", "name": "Sub", "tags": [],
+                        "parent_studio": {"id": "1826", "name": "Net", "tags": [{"name": "Series"}]}},
+             "tags": [], "performers": []},
+        ]}}}
+
+    async def fake_tag(name):
+        return "882"
+
+    async def no_warm():
+        return None
+
+    monkeypatch.setattr(views, "stash_query", fake_query)
+    monkeypatch.setattr(views, "get_or_create_tag", fake_tag)
+    monkeypatch.setattr(views, "_warm_genre_snapshot", no_warm)
+    monkeypatch.setattr(runtime, "LATEST_GROUPS", [])
+    monkeypatch.setattr(runtime, "SERIES_TAG", "Series")
+    resp = asyncio.run(views.endpoint_latest_items(_request("root-series")))
+    items = json.loads(resp.body)
+    assert [i["Id"] for i in items] == ["scene-5"]
+    assert items[0]["Type"] == "Episode"
+    assert "depth: -1" in queries[-1][0] and queries[-1][1]["sids"] == ["1826"]

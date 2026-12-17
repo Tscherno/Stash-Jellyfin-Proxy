@@ -255,9 +255,21 @@ async def endpoint_user_views(request):
 
 async def _series_count() -> int:
     """Count of SERIES-tagged studios for the Series library badge."""
+    if not runtime.SERIES_TAG:
+        return 0
+    tag_id = await get_or_create_tag(runtime.SERIES_TAG)
+    if not tag_id:
+        return 0
     try:
-        from stash_jellyfin_proxy.stash.series_studios import effective_series_studios
-        return len(await effective_series_studios())
+        res = await stash_query(
+            """query SeriesCount($tid: [ID!]) {
+                findStudios(studio_filter: {tags: {value: $tid, modifier: INCLUDES}}, filter: {per_page: 1}) {
+                    count
+                }
+            }""",
+            {"tid": [tag_id]},
+        )
+        return int(((res.get("data") or {}).get("findStudios") or {}).get("count") or 0)
     except Exception as e:
         logger.debug(f"series count failed: {e}")
         return 0
@@ -356,11 +368,19 @@ async def _compute_nextup(limit: int) -> list:
     from stash_jellyfin_proxy.stash.tags import get_or_create_tag
     from stash_jellyfin_proxy.util.series import parse_episode
 
-    from stash_jellyfin_proxy.stash.series_studios import effective_series_studios
+    if not runtime.SERIES_TAG:
+        return []
+    series_tag_id = await get_or_create_tag(runtime.SERIES_TAG)
+    if not series_tag_id:
+        return []
 
-    # Sub-studios of a SERIES-tagged network are series too (their scenes
-    # are Episodes with SeriesId = the sub-studio).
-    studios = await effective_series_studios()
+    studios_q = """query SeriesStudios($tid: [ID!]) {
+        findStudios(studio_filter: {tags: {value: $tid, modifier: INCLUDES}}, filter: {per_page: -1}) {
+            studios { id name }
+        }
+    }"""
+    sres = await stash_query(studios_q, {"tid": [series_tag_id]})
+    studios = ((sres or {}).get("data") or {}).get("findStudios", {}).get("studios", []) or []
 
     candidates: list = []  # (last_played_dt_str, next_scene_dict, studio_name)
 

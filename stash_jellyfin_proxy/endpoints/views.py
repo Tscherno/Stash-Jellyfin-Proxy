@@ -346,10 +346,10 @@ async def endpoint_shows_nextup(request):
     from stash_jellyfin_proxy.players.matcher import current_profile
     profile = current_profile()
     cast = (profile.cast_studio, profile.cast_tags, profile.episode_own_artwork,
-            runtime.SERIES_NUMBER_BY_DATE)
+            runtime.SERIES_NUMBER_BY_DATE, profile.year_episode_numbers)
     now = _time.monotonic()
     if (_NEXTUP_CACHE["payload"] is not None and _NEXTUP_CACHE["expires"] > now
-            and _NEXTUP_CACHE.get("cast", (False, False, False, False)) == cast):
+            and _NEXTUP_CACHE.get("cast", (False, False, False, False, True)) == cast):
         cached = _NEXTUP_CACHE["payload"]
         return JSONResponse({"Items": cached[:limit], "TotalRecordCount": min(len(cached), limit)})
 

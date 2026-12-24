@@ -147,8 +147,13 @@ def episode_numbers(scene: dict, studio_id: Optional[str] = None) -> Tuple[int, 
     return parse_episode(scene.get("title") or "") or (0, 0)
 
 
+def numbered_by_date(studio_id: Any) -> bool:
+    """True when the studio's seasons are release years."""
+    return bool(runtime.SERIES_NUMBER_BY_DATE and _index is not None and str(studio_id) in _index.by_date)
+
+
 def season_label(studio_id: Any, season: int) -> str:
-    if runtime.SERIES_NUMBER_BY_DATE and _index is not None and str(studio_id) in _index.by_date:
+    if numbered_by_date(studio_id):
         return str(season) if season else "Undated"
     return f"Season {season}" if season else "Specials"
 
@@ -156,7 +161,7 @@ def season_label(studio_id: Any, season: int) -> str:
 def in_episode_order(scenes: List[dict], studio_id: str) -> List[dict]:
     """Order a studio's scenes by number when it is numbered by date; other
     studios keep the order they came in."""
-    if runtime.SERIES_NUMBER_BY_DATE and _index is not None and str(studio_id) in _index.by_date:
+    if numbered_by_date(studio_id):
         return sorted(scenes, key=lambda s: (episode_numbers(s, studio_id), _id_key(s.get("id"))))
     return scenes
 

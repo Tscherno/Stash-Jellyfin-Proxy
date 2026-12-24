@@ -18,7 +18,6 @@ from stash_jellyfin_proxy.mapping.genre import compute_genres
 from stash_jellyfin_proxy.mapping.series_numbering import episode_numbers, season_label
 from stash_jellyfin_proxy.players.matcher import current_profile
 from stash_jellyfin_proxy.util.dates import premiere_timestamp
-from stash_jellyfin_proxy.util.series import parse_episode
 from stash_jellyfin_proxy.util.sort import sort_name_for
 
 

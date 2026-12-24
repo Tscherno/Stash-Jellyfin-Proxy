@@ -15,7 +15,7 @@ from typing import Any, Dict, Optional
 
 from stash_jellyfin_proxy import runtime
 from stash_jellyfin_proxy.mapping.genre import compute_genres
-from stash_jellyfin_proxy.mapping.series_numbering import episode_numbers, season_label
+from stash_jellyfin_proxy.mapping.series_numbering import episode_numbers, numbered_by_date, season_label
 from stash_jellyfin_proxy.players.matcher import current_profile
 from stash_jellyfin_proxy.util.sort import sort_name_for
 
@@ -136,6 +136,8 @@ def format_jellyfin_item(
     # of the ETag; keyed only when on so existing ETags stay as they are.
     number_key = (f"|{season_num}x{episode_num}"
                   if is_episode and runtime.SERIES_NUMBER_BY_DATE else "")
+    if not profile.year_episode_numbers:
+        number_key += "|noyearnum"
     etag = hashlib.md5(
         f"{item_id}|{play_count}|{raw_resume}|{last_played or ''}{cast_key}{art_key}{number_key}".encode()
     ).hexdigest()[:16]
@@ -197,8 +199,9 @@ def format_jellyfin_item(
         studio_obj = scene.get("studio") or {}
         studio_id = studio_obj.get("id")
         studio_name = studio_obj.get("name") or ""
-        item["ParentIndexNumber"] = season_num
-        item["IndexNumber"] = episode_num
+        if profile.year_episode_numbers or not numbered_by_date(studio_id):
+            item["ParentIndexNumber"] = season_num
+            item["IndexNumber"] = episode_num
         if studio_id:
             bound = f"s{raw_id}" if bind_art else ""
             item["SeriesId"] = f"series-{studio_id}{bound}"

@@ -43,6 +43,10 @@ class Profile:
     # on for Infuse only: each such episode gets its own series id, which a
     # client that indexes the library may list as separate shows.
     episode_own_artwork: bool = False
+    # Scenes grouped into year seasons carry the year and their position in
+    # it as season/episode, which clients print as "S2024 E1". Off sends them
+    # without numbers; the year seasons and real title numbers stay.
+    year_episode_numbers: bool = True
 
 
 # Profiles whose UI doesn't render native Playlist items — exposed in compat
@@ -108,6 +112,7 @@ def load_profiles(sections: Dict[str, Dict[str, str]]) -> List[Profile]:
         cast_studio=_parse_bool(default_cfg.get("cast_studio"), False),
         cast_tags=_parse_bool(default_cfg.get("cast_tags"), False),
         episode_own_artwork=_parse_bool(default_cfg.get("episode_own_artwork"), False),
+        year_episode_numbers=_parse_bool(default_cfg.get("year_episode_numbers"), True),
     )
 
     profiles: List[Profile] = []
@@ -138,6 +143,7 @@ def load_profiles(sections: Dict[str, Dict[str, str]]) -> List[Profile]:
             episode_own_artwork=_parse_bool(
                 body.get("episode_own_artwork"), name in _EPISODE_OWN_ARTWORK_PROFILES
             ),
+            year_episode_numbers=_parse_bool(body.get("year_episode_numbers"), True),
         ))
     profiles.append(default)
     return profiles

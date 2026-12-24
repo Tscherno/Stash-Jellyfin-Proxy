@@ -21,6 +21,7 @@ from typing import Dict, Optional, Tuple
 from stash_jellyfin_proxy import runtime
 from stash_jellyfin_proxy.mapping.episode_art import with_season_art
 from stash_jellyfin_proxy.mapping.scene import format_jellyfin_item
+from stash_jellyfin_proxy.players.matcher import current_profile
 from stash_jellyfin_proxy.stash.client import stash_query
 
 logger = logging.getLogger("stash-jellyfin-proxy")
@@ -193,8 +194,11 @@ async def folder_series_episodes(folder_id: str, want_season: Optional[str] = No
             "SeriesName": name,
             "SeasonId": sid,
             "SeasonName": _season_label(y),
-            "ParentIndexNumber": y,
-            "IndexNumber": positions[y],
         })
+        if current_profile().year_episode_numbers:
+            it.update({"ParentIndexNumber": y, "IndexNumber": positions[y]})
+        else:
+            it.pop("ParentIndexNumber", None)
+            it.pop("IndexNumber", None)
         items.append(it)
     return {"Items": items, "TotalRecordCount": len(items)}

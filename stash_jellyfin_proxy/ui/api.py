@@ -318,6 +318,7 @@ def _profile_dict(p):
         "castStudio": bool(getattr(p, "cast_studio", False)),
         "castTags": bool(getattr(p, "cast_tags", False)),
         "episodeOwnArtwork": bool(getattr(p, "episode_own_artwork", False)),
+        "yearEpisodeNumbers": bool(getattr(p, "year_episode_numbers", True)),
         "isDefault": p.name == "default",
     }
 
@@ -405,7 +406,8 @@ def _rewrite_player_sections(updated_sections):
         body = updated_sections[section]
         for key in ("user_agent_match", "performer_type", "poster_format",
                     "playlist_native", "playlist_as_series", "folders_as_series",
-                    "cast_studio", "cast_tags", "episode_own_artwork"):
+                    "cast_studio", "cast_tags", "episode_own_artwork",
+                    "year_episode_numbers"):
             if key in body and body[key] != "":
                 block.append(f"{key} = {body[key]}\n")
         block.append("\n")
@@ -469,7 +471,8 @@ async def ui_api_players_save_profile(request):
     if "foldersAsSeries" in body:
         section["folders_as_series"] = "true" if body.get("foldersAsSeries") else "false"
     for ui_key, cfg_key in (("castStudio", "cast_studio"), ("castTags", "cast_tags"),
-                            ("episodeOwnArtwork", "episode_own_artwork")):
+                            ("episodeOwnArtwork", "episode_own_artwork"),
+                            ("yearEpisodeNumbers", "year_episode_numbers")):
         if ui_key in body:
             section[cfg_key] = "true" if body.get(ui_key) else "false"
     updated[f"player.{name}"] = section

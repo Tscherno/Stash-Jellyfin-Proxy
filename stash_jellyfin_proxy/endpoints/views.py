@@ -366,7 +366,12 @@ async def endpoint_shows_nextup(request):
 
 
 async def _compute_nextup(limit: int) -> list:
-    """Find each SERIES studio's next episode after its last-played scene."""
+    """Find each SERIES studio's next episode after its last-played scene.
+
+    A handful of queries regardless of how many series studios exist: which
+    of them were played and when, then light scene lists for the most
+    recently played ones until the row is full, then full details for the
+    chosen scenes only."""
     from stash_jellyfin_proxy.stash.tags import get_or_create_tag
     from stash_jellyfin_proxy.mapping.series_numbering import episode_numbers
 
@@ -376,70 +381,68 @@ async def _compute_nextup(limit: int) -> list:
     if not series_tag_id:
         return []
 
+    def _data(res) -> dict:
+        return (res or {}).get("data") or {}
+
+    async def _scenes(studio_ids: list, fields: str, played_only: bool = False) -> list:
+        played = ", play_count: {value: 0, modifier: GREATER_THAN}" if played_only else ""
+        q = f"""query SeriesScenes($sid: [ID!]) {{
+            findScenes(
+                scene_filter: {{studios: {{value: $sid, modifier: INCLUDES}}{played}}},
+                filter: {{per_page: -1}}
+            ) {{ scenes {{ {fields} studio {{ id }} }} }}
+        }}"""
+        return (_data(await stash_query(q, {"sid": studio_ids})).get("findScenes") or {}).get("scenes") or []
+
     studios_q = """query SeriesStudios($tid: [ID!]) {
         findStudios(studio_filter: {tags: {value: $tid, modifier: INCLUDES}}, filter: {per_page: -1}) {
-            studios { id name }
+            studios { id }
         }
     }"""
-    sres = await stash_query(studios_q, {"tid": [series_tag_id]})
-    studios = ((sres or {}).get("data") or {}).get("findStudios", {}).get("studios", []) or []
+    studios = (_data(await stash_query(studios_q, {"tid": [series_tag_id]})).get("findStudios") or {}).get("studios")
+    if not studios:
+        return []
 
-    candidates: list = []  # (last_played_dt_str, next_scene_dict, studio_name)
-
-    for studio in studios:
-        studio_id = studio.get("id")
-        if not studio_id:
-            continue
-        # Pull every scene in this studio with relevant play state.
-        scenes_q = f"""query SeriesScenes($sid: [ID!]) {{
-            findScenes(
-                scene_filter: {{studios: {{value: $sid, modifier: INCLUDES}}}},
-                filter: {{per_page: -1}}
-            ) {{ scenes {{ {_SCENE_FIELDS} play_count last_played_at }} }}
-        }}"""
-        sc_res = await stash_query(scenes_q, {"sid": [studio_id]})
-        scenes = ((sc_res or {}).get("data") or {}).get("findScenes", {}).get("scenes", []) or []
-        if not scenes:
-            continue
-
-        # Sort scenes into (season, episode, created_at) order so we can
-        # find the logical successor.
-        def _key(s):
-            se = episode_numbers(s, studio_id)
-            return (se[0], se[1], s.get("created_at") or "", s.get("id"))
-
-        scenes_ordered = sorted(scenes, key=_key)
-        # Latest played scene in this studio.
-        played = [s for s in scenes if (s.get("play_count") or 0) > 0 and s.get("last_played_at")]
-        if not played:
-            continue
-        played.sort(key=lambda s: s.get("last_played_at") or "", reverse=True)
-        last = played[0]
-
-        # Find the index of `last` in the ordered list, return the NEXT
-        # scene that hasn't been fully watched.
-        try:
-            idx = next(i for i, s in enumerate(scenes_ordered) if s.get("id") == last.get("id"))
-        except StopIteration:
-            continue
-        next_scene = None
-        for s in scenes_ordered[idx + 1:]:
-            # Skip scenes that are themselves fully watched (play_count>0 and no resume).
-            if (s.get("play_count") or 0) == 0:
-                next_scene = s
-                break
-        if next_scene is None:
-            # All remaining scenes already played — this series is caught
-            # up. Skip it so Next Up doesn't recycle completed series.
-            continue
-
-        candidates.append((last.get("last_played_at") or "", next_scene, studio.get("name")))
-
+    last_played: Dict[str, dict] = {}  # studio id -> its latest played scene
+    for s in await _scenes([st["id"] for st in studios], "id last_played_at", played_only=True):
+        best = last_played.get(s["studio"]["id"])
+        if s.get("last_played_at") and (best is None or s["last_played_at"] > best["last_played_at"]):
+            last_played[s["studio"]["id"]] = s
     # Most recently touched series first.
-    candidates.sort(key=lambda c: c[0], reverse=True)
-    items = [format_jellyfin_item(c[1]) for c in candidates[:limit]]
+    recent = sorted(last_played, key=lambda sid: last_played[sid]["last_played_at"], reverse=True)
+
+    chosen: list = []  # scene ids
+    batch = limit * 2  # some series are caught up and drop out
+    for start in range(0, len(recent), batch):
+        studio_ids = recent[start:start + batch]
+        by_studio: Dict[str, list] = {sid: [] for sid in studio_ids}
+        for s in await _scenes(studio_ids, "id title date created_at play_count"):
+            by_studio[s["studio"]["id"]].append(s)
+        for studio_id in studio_ids:
+            # (season, episode, created_at) order gives the logical successor.
+            ordered = sorted(by_studio[studio_id], key=lambda s: (
+                episode_numbers(s, studio_id), s.get("created_at") or "", s["id"]))
+            last_id = last_played[studio_id]["id"]
+            idx = next((i for i, s in enumerate(ordered) if s["id"] == last_id), len(ordered))
+            # No unplayed scene after it: caught up, so the series is skipped
+            # and Next Up doesn't recycle completed ones.
+            following = next((s for s in ordered[idx + 1:] if not s.get("play_count")), None)
+            if following:
+                chosen.append(following["id"])
+        if len(chosen) >= limit:
+            break
+    chosen = chosen[:limit]
+    if not chosen:
+        return []
+
+    # Aliased findScene instead of an id list: a scene deleted meanwhile
+    # comes back as null instead of failing the whole query.
+    detail_q = "query NextUpScenes {" + " ".join(
+        f"s{i}: findScene(id: {int(sid)}) {{ {_SCENE_FIELDS} }}" for i, sid in enumerate(chosen)) + "}"
+    details = _data(await stash_query(detail_q, {}))
+    items = [format_jellyfin_item(details[f"s{i}"]) for i in range(len(chosen)) if details.get(f"s{i}")]
     logger.debug(f"NextUp computed {len(items)} SERIES continuations "
-                 f"across {len(candidates)} candidate series")
+                 f"across {len(recent)} played series")
     return items
 
 

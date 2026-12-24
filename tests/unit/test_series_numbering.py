@@ -2,6 +2,7 @@
 per release year, episodes numbered in release order."""
 import asyncio
 import json
+import re
 
 import pytest
 from starlette.requests import Request
@@ -38,6 +39,9 @@ def stash(monkeypatch):
 
     async def query(q, variables=None, retries=None):
         calls.append(q)
+        single = re.findall(r"(\w+): findScene\(id: (\d+)\)", q)
+        if single:
+            return {"data": {alias: next(s for s in SCENES if s["id"] == i) for alias, i in single}}
         if "findScenes" not in q:
             if "findStudios" in q:
                 return {"data": {"findStudios": {"studios": [{"id": i, "name": f"S{i}"} for i in "123"]}}}

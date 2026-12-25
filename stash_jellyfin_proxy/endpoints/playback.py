@@ -13,17 +13,10 @@ import os
 
 from starlette.responses import JSONResponse
 
+from stash_jellyfin_proxy.mapping.subtitles import subtitle_streams
 from stash_jellyfin_proxy.stash.client import stash_query
 
 logger = logging.getLogger("stash-jellyfin-proxy")
-
-
-_LANG_NAMES = {
-    "en": "English", "de": "German", "es": "Spanish",
-    "fr": "French", "it": "Italian", "nl": "Dutch",
-    "pt": "Portuguese", "ja": "Japanese", "ko": "Korean",
-    "zh": "Chinese", "ru": "Russian", "und": "Unknown",
-}
 
 
 def _empty_source(item_id: str) -> dict:
@@ -181,30 +174,7 @@ async def endpoint_playback_info(request):
         "SampleRate": 48000,
     })
 
-    for idx, caption in enumerate(captions):
-        lang_code = caption.get("language_code", "und")
-        caption_type = (caption.get("caption_type", "") or "").lower()
-        if caption_type not in ("srt", "vtt"):
-            caption_type = "vtt"
-        codec = "srt" if caption_type == "srt" else "webvtt"
-        display_lang = _LANG_NAMES.get(lang_code, lang_code.upper())
-
-        media_streams.append({
-            "Index": 2 + idx,
-            "Type": "Subtitle",
-            "Codec": codec,
-            "Language": lang_code,
-            "DisplayLanguage": display_lang,
-            "DisplayTitle": f"{display_lang} ({caption_type.upper()})",
-            "Title": display_lang,
-            "IsDefault": idx == 0,
-            "IsForced": False,
-            "IsExternal": True,
-            "IsTextSubtitleStream": True,
-            "SupportsExternalStream": True,
-            "DeliveryMethod": "External",
-            "DeliveryUrl": f"Subtitles/{idx + 1}/0/Stream.{caption_type}",
-        })
+    media_streams.extend(subtitle_streams(item_id, captions))
 
     logger.info(
         f"🎬 PlaybackInfo response: item={item_id} container={container} "

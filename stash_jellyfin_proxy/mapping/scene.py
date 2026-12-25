@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional
 from stash_jellyfin_proxy import runtime
 from stash_jellyfin_proxy.mapping.genre import compute_genres
 from stash_jellyfin_proxy.mapping.series_numbering import episode_numbers, season_label
+from stash_jellyfin_proxy.mapping.subtitles import subtitle_streams
 from stash_jellyfin_proxy.players.matcher import current_profile
 from stash_jellyfin_proxy.util.dates import premiere_timestamp
 from stash_jellyfin_proxy.util.sort import sort_name_for
@@ -363,35 +364,7 @@ def format_jellyfin_item(
         audio_stream_idx += 1
 
         captions = scene.get("captions") or []
-        for idx, caption in enumerate(captions):
-            lang_code = caption.get("language_code", "und")
-            caption_type = (caption.get("caption_type", "") or "").lower()
-            if caption_type not in ("srt", "vtt"):
-                caption_type = "vtt"
-            codec = "srt" if caption_type == "srt" else "webvtt"
-            lang_names = {
-                "en": "English", "de": "German", "es": "Spanish",
-                "fr": "French", "it": "Italian", "nl": "Dutch",
-                "pt": "Portuguese", "ja": "Japanese", "ko": "Korean",
-                "zh": "Chinese", "ru": "Russian", "und": "Unknown"
-            }
-            display_lang = lang_names.get(lang_code, lang_code.upper())
-            media_streams.append({
-                "Index": audio_stream_idx + idx,
-                "Type": "Subtitle",
-                "Codec": codec,
-                "Language": lang_code,
-                "DisplayLanguage": display_lang,
-                "DisplayTitle": f"{display_lang} ({caption_type.upper()})",
-                "Title": display_lang,
-                "IsDefault": idx == 0,
-                "IsForced": False,
-                "IsExternal": True,
-                "IsTextSubtitleStream": True,
-                "SupportsExternalStream": True,
-                "DeliveryMethod": "External",
-                "DeliveryUrl": f"Subtitles/{idx + 1}/0/Stream.{caption_type}"
-            })
+        media_streams.extend(subtitle_streams(item_id, captions))
 
         item["HasSubtitles"] = len(captions) > 0
 

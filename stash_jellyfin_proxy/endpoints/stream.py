@@ -9,7 +9,7 @@ so seek-past-end recovers cleanly instead of stalling on a 500.
 attachment header pointing at the original filename.
 
 `endpoint_subtitle` pulls a VTT/SRT track from Stash and maps Jellyfin's
-MediaStreams index (video + optional audio offset) back to a Stash
+MediaStreams index (video, audio, then captions) back to a Stash
 caption index.
 """
 import logging
@@ -19,6 +19,7 @@ import httpx
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from stash_jellyfin_proxy import runtime
+from stash_jellyfin_proxy.mapping.subtitles import FIRST_SUBTITLE_INDEX, caption_format, vtt_to_srt
 from stash_jellyfin_proxy.stash.client import fetch_from_stash, _get_async_client, stash_query
 from stash_jellyfin_proxy.util.ids import get_numeric_id
 
@@ -169,7 +170,7 @@ async def endpoint_download(request):
 async def endpoint_subtitle(request):
     """`GET /Videos/{item_id}/{source}/Subtitles/{subtitle_index}/Stream.{ext}` —
     fetch the caption file from Stash. The incoming index is
-    Jellyfin-numbered (MediaStreams order: video, optional audio, then
+    Jellyfin-numbered (MediaStreams order: video, audio, then
     subtitles), so we subtract the a/v stream offset before indexing into
     Stash's captions list, with a 1-based fallback."""
     item_id = request.path_params.get("item_id")
@@ -180,7 +181,6 @@ async def endpoint_subtitle(request):
         result = await stash_query(
             """query FindScene($id: ID!) {
                 findScene(id: $id) {
-                    files { audio_codec }
                     captions { language_code caption_type }
                 }
             }""",
@@ -196,11 +196,7 @@ async def endpoint_subtitle(request):
             logger.warning(f"No captions found for scene {numeric_id}")
             return JSONResponse({"error": "No subtitles"}, status_code=404)
 
-        files = scene_data.get("files", [])
-        has_audio = bool(files and (files[0].get("audio_codec") or ""))
-        stream_offset = 2 if has_audio else 1
-
-        caption_idx = subtitle_index - stream_offset
+        caption_idx = subtitle_index - FIRST_SUBTITLE_INDEX
         if caption_idx < 0 or caption_idx >= len(captions):
             caption_idx = subtitle_index - 1
         if caption_idx < 0 or caption_idx >= len(captions):
@@ -208,9 +204,7 @@ async def endpoint_subtitle(request):
             return JSONResponse({"error": "Subtitle not found"}, status_code=404)
 
         caption = captions[caption_idx]
-        caption_type = (caption.get("caption_type", "") or "").lower()
-        if caption_type not in ("srt", "vtt"):
-            caption_type = "vtt"
+        caption_type = caption_format(caption)
 
         lang_code = caption.get("language_code", "en") or "en"
         stash_caption_url = f"{runtime.STASH_URL}/scene/{numeric_id}/caption?lang={lang_code}&type={caption_type}"
@@ -221,6 +215,7 @@ async def endpoint_subtitle(request):
         data, content_type, _ = await fetch_from_stash(stash_caption_url, extra_headers=image_headers, timeout=30)
 
         if caption_type == "srt":
+            data = vtt_to_srt(data)
             content_type = "application/x-subrip"
         elif caption_type == "vtt":
             content_type = "text/vtt"
